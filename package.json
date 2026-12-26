@@ -1,6 +1,7 @@
 {
   "name": "financas-desktop",
   "version": "0.1.0",
+  "author": "Lucas Castro",
   "description": "Aplicativo desktop de finanças pessoais 100% offline (Electron + Express + SQLite + React)",
   "private": true,
   "main": "electron/main.js",
@@ -30,11 +31,7 @@
       "!**/*.map"
     ],
     "asar": true,
-    "asarUnpack": [
-      "**/node_modules/better-sqlite3/**/*",
-      "**/*.node"
-    ],
-    "npmRebuild": true,
+    "npmRebuild": false,
     "win": {
       "target": [
         "nsis",
@@ -58,13 +55,13 @@
     }
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "recharts": "^2.15.1"
+    "recharts": "^2.15.1",
+    "sql.js": "^1.17.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",

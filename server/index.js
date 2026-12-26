@@ -10,8 +10,8 @@ const backupRoutes = require('./routes/backup');
 
 let serverInstance = null;
 
-function createApp(dbPath) {
-  initDatabase(dbPath);
+async function createApp(dbPath) {
+  await initDatabase(dbPath);
 
   const app = express();
 
@@ -54,13 +54,14 @@ function createApp(dbPath) {
   return app;
 }
 
-function startServer({ port = 3001, host = '127.0.0.1', dbPath } = {}) {
-  return new Promise((resolve, reject) => {
-    if (serverInstance) {
-      return resolve(serverInstance);
-    }
+async function startServer({ port = 3001, host = '127.0.0.1', dbPath } = {}) {
+  if (serverInstance) {
+    return serverInstance;
+  }
 
-    const app = createApp(dbPath);
+  const app = await createApp(dbPath);
+
+  return new Promise((resolve, reject) => {
     const server = app.listen(port, host, () => {
       serverInstance = server;
       console.log(`[Finanças API] Rodando em http://${host}:${port}`);

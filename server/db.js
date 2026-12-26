@@ -1,7 +1,182 @@
-const Database = require('better-sqlite3');
+const initSqlJs = require('sql.js');
+const fs = require('fs');
 const path = require('path');
 
 let dbInstance = null;
+
+function normalizeParams(rawArgs) {
+  let params = rawArgs;
+  if (rawArgs.length === 1 && Array.isArray(rawArgs[0])) {
+    params = rawArgs[0];
+  }
+  return params.map((value) => (value === undefined ? null : value));
+}
+
+function createCompatWrapper(rawDb, dbPath) {
+  let txDepth = 0;
+
+  function persist() {
+    const dir = path.dirname(dbPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const data = rawDb.export();
+    const buffer = Buffer.from(data);
+    const tmpPath = `${dbPath}.tmp`;
+    fs.writeFileSync(tmpPath, buffer);
+    fs.renameSync(tmpPath, dbPath);
+  }
+
+  function queryScalar(sql) {
+    const result = rawDb.exec(sql);
+    if (!result.length || !result[0].values.length) return 0;
+    return result[0].values[0][0];
+  }
+
+  const wrapper = {
+    name: dbPath,
+
+    pragma(statement) {
+      const normalized = String(statement || '').trim();
+      if (!normalized) return;
+      // sql.js opera em memória com persistência em arquivo; WAL não se aplica
+      if (/^journal_mode\s*=/i.test(normalized)) {
+        return 'memory';
+      }
+      rawDb.run(`PRAGMA ${normalized};`);
+    },
+
+    exec(sql) {
+      rawDb.exec(sql);
+      if (txDepth === 0) {
+        persist();
+      }
+      return wrapper;
+    },
+
+    prepare(sql) {
+      return {
+        all(...rawArgs) {
+          const params = normalizeParams(rawArgs);
+          const stmt = rawDb.prepare(sql);
+          try {
+            if (params.length > 0) {
+              stmt.bind(params);
+            }
+            const rows = [];
+            while (stmt.step()) {
+              rows.push(stmt.getAsObject());
+            }
+            return rows;
+          } finally {
+            stmt.free();
+          }
+        },
+
+        get(...rawArgs) {
+          const params = normalizeParams(rawArgs);
+          const stmt = rawDb.prepare(sql);
+          try {
+            if (params.length > 0) {
+              stmt.bind(params);
+            }
+            if (!stmt.step()) {
+              return undefined;
+            }
+            return stmt.getAsObject();
+          } finally {
+            stmt.free();
+          }
+        },
+
+        run(...rawArgs) {
+          const params = normalizeParams(rawArgs);
+          const stmt = rawDb.prepare(sql);
+          try {
+            if (params.length > 0) {
+              stmt.bind(params);
+            }
+            stmt.step();
+          } finally {
+            stmt.free();
+          }
+
+          const lastInsertRowid = Number(queryScalar('SELECT last_insert_rowid()'));
+          const changes = Number(rawDb.getRowsModified());
+
+          if (txDepth === 0) {
+            persist();
+          }
+
+          return {
+            lastInsertRowid,
+            changes,
+          };
+        },
+      };
+    },
+
+    transaction(fn) {
+      return function runInTransaction(...args) {
+        const isOuter = txDepth === 0;
+        const savepoint = `sp_${txDepth}`;
+
+        if (isOuter) {
+          rawDb.run('BEGIN TRANSACTION;');
+        } else {
+          rawDb.run(`SAVEPOINT ${savepoint};`);
+        }
+
+        txDepth += 1;
+        try {
+          const result = fn(...args);
+          txDepth -= 1;
+
+          if (isOuter) {
+            rawDb.run('COMMIT;');
+            persist();
+          } else {
+            rawDb.run(`RELEASE SAVEPOINT ${savepoint};`);
+          }
+          return result;
+        } catch (err) {
+          txDepth -= 1;
+          try {
+            if (isOuter) {
+              rawDb.run('ROLLBACK;');
+            } else {
+              rawDb.run(`ROLLBACK TO SAVEPOINT ${savepoint};`);
+              rawDb.run(`RELEASE SAVEPOINT ${savepoint};`);
+            }
+          } catch {
+            // ignore rollback error
+          }
+          throw err;
+        }
+      };
+    },
+
+    async backup(destPath) {
+      const dir = path.dirname(destPath);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const data = rawDb.export();
+      await fs.promises.writeFile(destPath, Buffer.from(data));
+      return destPath;
+    },
+
+    flush() {
+      persist();
+    },
+
+    close() {
+      try {
+        persist();
+      } finally {
+        rawDb.close();
+      }
+    },
+  };
+
+  return wrapper;
+}
 
 function createSchema(db) {
   db.exec(`
@@ -112,19 +287,31 @@ function seedDatabase(db) {
   seedTx();
 }
 
-function initDatabase(customPath) {
-  const dbPath = customPath || process.env.FINANCAS_DB_PATH || path.join(__dirname, '..', 'financas.db');
-
+async function initDatabase(customPath) {
   if (dbInstance) {
     return dbInstance;
   }
 
-  const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  const dbPath =
+    customPath ||
+    process.env.FINANCAS_DB_PATH ||
+    path.join(__dirname, '..', 'financas.db');
 
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+  const wasmPath = require.resolve('sql.js/dist/sql-wasm.wasm');
+  const wasmBinary = fs.readFileSync(wasmPath);
+  const SQL = await initSqlJs({ wasmBinary });
+
+  const rawDb = fs.existsSync(dbPath)
+    ? new SQL.Database(fs.readFileSync(dbPath))
+    : new SQL.Database();
+
+  const db = createCompatWrapper(rawDb, dbPath);
+  db.pragma('foreign_keys = ON');
   createSchema(db);
   seedDatabase(db);
+  db.flush();
 
   dbInstance = db;
   return dbInstance;
@@ -132,7 +319,7 @@ function initDatabase(customPath) {
 
 function getDb() {
   if (!dbInstance) {
-    return initDatabase();
+    throw new Error('Banco de dados não inicializado. Chame await initDatabase() antes de usar getDb().');
   }
   return dbInstance;
 }
