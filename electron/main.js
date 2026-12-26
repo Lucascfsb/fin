@@ -1,8 +1,9 @@
 const { app, BrowserWindow, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { startServer, stopServer } = require('../server/index');
 
-const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+const isDev = !app.isPackaged && process.env.NODE_ENV === 'development';
 const DEV_URL = 'http://127.0.0.1:5173';
 const API_PORT = 3001;
 
@@ -10,7 +11,9 @@ let mainWindow = null;
 
 function resolveDbPath() {
   if (app.isPackaged) {
-    return path.join(app.getPath('userData'), 'financas.db');
+    const userDataDir = app.getPath('userData');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    return path.join(userDataDir, 'financas.db');
   }
   return path.join(__dirname, '..', 'financas.db');
 }
@@ -29,8 +32,13 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
     },
   });
+
+  if (app.isPackaged) {
+    mainWindow.setMenu(null);
+  }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('http://127.0.0.1') || url.startsWith('file://')) {
@@ -40,7 +48,7 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  if (isDev && process.env.NODE_ENV === 'development') {
+  if (isDev) {
     mainWindow.loadURL(DEV_URL);
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
