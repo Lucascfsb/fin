@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build outputs (Vite & Electron)
+dist/
+dist-electron/
+release/
+out/
+
+# Local SQLite database & WAL files (personal financial data)
+financas.db
+financas.db-wal
+financas.db-shm
+financas.db-journal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Backups / temporary exports
+*.bak
+*.tmp
+financas-backup-*.db
+financas-lancamentos-*.csv
